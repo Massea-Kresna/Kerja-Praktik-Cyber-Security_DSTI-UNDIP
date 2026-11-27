@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (typeof initRoleSessionTimer === 'function') {
         initRoleSessionTimer();
-    }
+    }   
 
     // Pastikan filter tanggal tren di-reset pada saat dimuat (refresh)
     ['vulnTrend', 'sevTrend'].forEach(prefix => {
@@ -11606,3 +11606,121 @@ async function submitScanRequest() {
         console.error("Terjadi kesalahan jaringan:", error);
     }
 }
+
+// PRESENTASI SKP (SENSOR DOMAIN & IP OTOMATIS)
+// Tekan Ctrl + Shift + H untuk menyalakan/mematikan sensor
+let IS_PRESENTATION_MODE = localStorage.getItem('presentation_mode') !== 'false';
+
+function showPresentationToast(isActive) {
+    const existing = document.getElementById('presentation-toast');
+    if (existing) existing.remove();
+
+    const toast = document.createElement('div');
+    toast.id = 'presentation-toast';
+    toast.textContent = isActive ? 'Sensor Domain: AKTIF' : 'Sensor Domain: NONAKTIF';
+    Object.assign(toast.style, {
+        position: 'fixed',
+        bottom: '20px',
+        right: '20px',
+        padding: '10px 16px',
+        borderRadius: '8px',
+        background: isActive ? '#0f172a' : '#dc2626',
+        color: '#ffffff',
+        fontSize: '13px',
+        fontWeight: '600',
+        zIndex: '99999',
+        boxShadow: '0 4px 12px rgba(0,0,0,0.25)'
+    });
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 2000);
+}
+
+function redactSensitiveText(text) {
+    if (!IS_PRESENTATION_MODE || !text) return text;
+
+    // 1. Sensor subdomain (contoh: sso.undip.ac.id -> ss****.undip.ac.id)
+    let sanitized = text.replace(
+        /\b([a-zA-Z0-9-]{2,})(?:\.[a-zA-Z0-9-]+)+\.([a-zA-Z0-9-]+\.(?:ac\.id|or\.id|go\.id|co\.id|id|com|org|net))\b/gi,
+        (match, sub, rootDomain) => {
+            if (sub.toLowerCase() === 'www') return match;
+            return `${sub.slice(0, 2)}****.${rootDomain}`;
+        }
+    );
+
+    // 2. Sensor 2 oktet terakhir IP Address
+    sanitized = sanitized.replace(
+        /\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b/g,
+        '$1.***.***'
+    );
+
+    return sanitized;
+}
+
+function applyPresentationRedaction(rootNode = document.body) {
+    if (!IS_PRESENTATION_MODE || !rootNode) return;
+
+    const walker = document.createTreeWalker(
+        rootNode,
+        NodeFilter.SHOW_TEXT,
+        {
+            acceptNode(node) {
+                const parentTag = node.parentElement?.tagName;
+                if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA'].includes(parentTag)) {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                return NodeFilter.FILTER_ACCEPT;
+            }
+        }
+    );
+
+    let currentNode;
+    while ((currentNode = walker.nextNode())) {
+        const original = currentNode.nodeValue;
+        const masked = redactSensitiveText(original);
+        if (masked !== original) {
+            currentNode.nodeValue = masked;
+        }
+    }
+}
+
+function initPresentationObserver() {
+    applyPresentationRedaction();
+
+    const observer = new MutationObserver((mutations) => {
+        if (!IS_PRESENTATION_MODE) return;
+        for (const mutation of mutations) {
+            mutation.addedNodes.forEach((node) => {
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    applyPresentationRedaction(node);
+                } else if (node.nodeType === Node.TEXT_NODE) {
+                    const masked = redactSensitiveText(node.nodeValue);
+                    if (masked !== node.nodeValue) node.nodeValue = masked;
+                }
+            });
+        }
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true });
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initPresentationObserver);
+} else {
+    initPresentationObserver();
+}
+
+// Shortcut: Ctrl + Shift + H
+document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyH') {
+        e.preventDefault();
+        IS_PRESENTATION_MODE = !IS_PRESENTATION_MODE;
+        localStorage.setItem('presentation_mode', IS_PRESENTATION_MODE);
+
+        if (IS_PRESENTATION_MODE) {
+            applyPresentationRedaction();
+            showPresentationToast(true);
+        } else {
+            location.reload();
+        }
+    }
+});
